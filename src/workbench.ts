@@ -1140,79 +1140,144 @@ function setupEventListeners(): void {
 
 function setupPanelResizing(): void {
   const container = document.getElementById('workbench-panels') as HTMLElement | null;
+  const panelEditor = document.getElementById('panel-editor') as HTMLElement | null;
+  const panelForm = document.getElementById('panel-form') as HTMLElement | null;
+  const panelOutput = document.getElementById('panel-output') as HTMLElement | null;
   const resizerLeft = document.getElementById('resizer-left') as HTMLElement | null;
   const resizerRight = document.getElementById('resizer-right') as HTMLElement | null;
   const btnExpandForm = document.getElementById('btn-expand-form') as HTMLButtonElement | null;
   const textExpandForm = document.getElementById('text-expand-form') as HTMLElement | null;
 
-  if (!container || !resizerLeft || !resizerRight) return;
+  if (!container || !panelEditor || !panelForm || !panelOutput || !resizerLeft || !resizerRight) return;
 
-  const STORAGE_KEY = 'shacl_workbench_panel_widths';
+  const STORAGE_KEY_COLS = 'shacl_workbench_panel_widths';
+  const STORAGE_KEY_ROWS = 'shacl_workbench_panel_heights';
+  const stackedMedia = window.matchMedia('(max-width: 860px)');
 
-  // Restore saved column template if exists
-  const savedTemplate = localStorage.getItem(STORAGE_KEY);
-  if (savedTemplate && !window.matchMedia('(max-width: 1100px)').matches) {
-    container.style.gridTemplateColumns = savedTemplate;
-  }
+  const isStacked = () => stackedMedia.matches;
+  const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(val, max));
 
-  function startDragging(e: MouseEvent, isLeft: boolean) {
-    e.preventDefault();
-    const activeResizer = isLeft ? resizerLeft! : resizerRight!;
-    activeResizer.classList.add('dragging');
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
+  function applySavedLayout(): void {
+    const stacked = isStacked();
+    resizerLeft!.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
+    resizerRight!.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
 
-    const containerRect = container!.getBoundingClientRect();
-    const totalWidth = containerRect.width;
-
-    function onMouseMove(moveEvent: MouseEvent) {
-      const offsetX = moveEvent.clientX - containerRect.left;
-      const computed = window.getComputedStyle(container!).gridTemplateColumns.split(' ');
-      if (computed.length < 5) return;
-
-      const w1 = parseFloat(computed[0]);
-      const w2 = parseFloat(computed[2]);
-      const w3 = parseFloat(computed[4]);
-
-      let newW1 = w1;
-      let newW2 = w2;
-      let newW3 = w3;
-      const minW = 200; // minimum panel width in px
-
-      if (isLeft) {
-        newW1 = Math.max(minW, Math.min(offsetX, totalWidth - (w3 + minW + 24)));
-        newW2 = Math.max(minW, (w1 + w2) - newW1);
-      } else {
-        const offsetFromRight = totalWidth - offsetX;
-        newW3 = Math.max(minW, Math.min(offsetFromRight, totalWidth - (w1 + minW + 24)));
-        newW2 = Math.max(minW, (w2 + w3) - newW3);
-      }
-
-      const template = `${newW1}px 8px ${newW2}px 8px ${newW3}px`;
-      container!.style.gridTemplateColumns = template;
-      localStorage.setItem(STORAGE_KEY, template);
+    if (container!.classList.contains('focus-form')) {
+      container!.style.gridTemplateColumns = '';
+      container!.style.gridTemplateRows = '';
+      return;
     }
 
-    function onMouseUp() {
+    if (stacked) {
+      container!.style.gridTemplateColumns = '';
+      container!.style.gridTemplateRows = localStorage.getItem(STORAGE_KEY_ROWS) || '';
+    } else {
+      container!.style.gridTemplateRows = '';
+      container!.style.gridTemplateColumns = localStorage.getItem(STORAGE_KEY_COLS) || '';
+    }
+  }
+
+  applySavedLayout();
+  stackedMedia.addEventListener('change', applySavedLayout);
+
+  function startDragging(e: PointerEvent, isLeft: boolean): void {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+
+    const stacked = isStacked();
+    const activeResizer = isLeft ? resizerLeft! : resizerRight!;
+
+    if (container!.classList.contains('focus-form')) {
+      container!.classList.remove('focus-form');
+      if (textExpandForm) textExpandForm.textContent = 'Focus Form';
+    }
+
+    activeResizer.classList.add('dragging');
+    document.body.style.cursor = stacked ? 'row-resize' : 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const rect1 = panelEditor!.getBoundingClientRect();
+    const rect2 = panelForm!.getBoundingClientRect();
+    const rect3 = panelOutput!.getBoundingClientRect();
+
+    const startW1 = rect1.width;
+    const startW2 = rect2.width;
+    const startW3 = rect3.width;
+    const startH1 = rect1.height;
+    const startH2 = rect2.height;
+    const startH3 = rect3.height;
+
+    const minW = Math.min(140, Math.floor(container!.getBoundingClientRect().width / 5));
+    const minH = 110;
+
+    function onPointerMove(moveEvent: PointerEvent): void {
+      if (stacked) {
+        const deltaY = moveEvent.clientY - startY;
+        let newH1 = startH1;
+        let newH2 = startH2;
+        let newH3 = startH3;
+
+        if (isLeft) {
+          const pairTotal = startH1 + startH2;
+          newH1 = clamp(startH1 + deltaY, minH, Math.max(minH, pairTotal - minH));
+          newH2 = Math.max(minH, pairTotal - newH1);
+        } else {
+          const pairTotal = startH2 + startH3;
+          newH2 = clamp(startH2 + deltaY, minH, Math.max(minH, pairTotal - minH));
+          newH3 = Math.max(minH, pairTotal - newH2);
+        }
+
+        const template = `${Math.round(newH1)}px 12px ${Math.round(newH2)}px 12px ${Math.round(newH3)}px`;
+        container!.style.gridTemplateRows = template;
+        localStorage.setItem(STORAGE_KEY_ROWS, template);
+      } else {
+        const deltaX = moveEvent.clientX - startX;
+        let newW1 = startW1;
+        let newW2 = startW2;
+        let newW3 = startW3;
+
+        if (isLeft) {
+          const pairTotal = startW1 + startW2;
+          newW1 = clamp(startW1 + deltaX, minW, Math.max(minW, pairTotal - minW));
+          newW2 = Math.max(minW, pairTotal - newW1);
+        } else {
+          const pairTotal = startW2 + startW3;
+          newW2 = clamp(startW2 + deltaX, minW, Math.max(minW, pairTotal - minW));
+          newW3 = Math.max(minW, pairTotal - newW2);
+        }
+
+        const template = `minmax(120px, ${newW1.toFixed(1)}fr) 8px minmax(140px, ${newW2.toFixed(1)}fr) 8px minmax(120px, ${newW3.toFixed(1)}fr)`;
+        container!.style.gridTemplateColumns = template;
+        localStorage.setItem(STORAGE_KEY_COLS, template);
+      }
+    }
+
+    function stopDragging(): void {
       activeResizer.classList.remove('dragging');
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopDragging);
+      window.removeEventListener('pointercancel', stopDragging);
     }
 
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', stopDragging);
+    window.addEventListener('pointercancel', stopDragging);
   }
 
-  resizerLeft.addEventListener('mousedown', (e) => startDragging(e, true));
-  resizerRight.addEventListener('mousedown', (e) => startDragging(e, false));
+  resizerLeft.addEventListener('pointerdown', (e) => startDragging(e, true));
+  resizerRight.addEventListener('pointerdown', (e) => startDragging(e, false));
 
-  // Double click resets to generous default
+  // Double click resets to default
   const resetLayout = () => {
     container.classList.remove('focus-form');
     container.style.gridTemplateColumns = '';
-    localStorage.removeItem(STORAGE_KEY);
+    container.style.gridTemplateRows = '';
+    localStorage.removeItem(STORAGE_KEY_COLS);
+    localStorage.removeItem(STORAGE_KEY_ROWS);
     if (textExpandForm) textExpandForm.textContent = 'Focus Form';
     showToast('Layout reset to default');
   };
@@ -1229,12 +1294,7 @@ function setupPanelResizing(): void {
         showToast('Form expanded (Focus Mode)');
       } else {
         if (textExpandForm) textExpandForm.textContent = 'Focus Form';
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          container.style.gridTemplateColumns = saved;
-        } else {
-          container.style.gridTemplateColumns = '';
-        }
+        applySavedLayout();
         showToast('Restored standard 3-panel view');
       }
     });
